@@ -41,6 +41,8 @@ export const toolNames = [
   'removeTracksFromPlaylist',
   'reorderPlaylistItems',
   'unfollowPlaylist',
+  'checkPlaylist',
+  'saveTracks',
 ].sort();
 
 for (const mode of ['legacy', { pin: '2026-07-28' }]) {

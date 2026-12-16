@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { albumTools } from './albums.js';
+import { crossPlaylistTools } from './cross-playlist.js';
 import { playTools } from './play.js';
 import { playlistTools } from './playlist.js';
 import { queueTools } from './queue.js';
@@ -17,6 +18,7 @@ export function createServer() {
     ...queueTools,
     ...albumTools,
     ...playlistTools,
+    ...crossPlaylistTools,
   ].forEach((tool) => {
     tool.register(server);
   });

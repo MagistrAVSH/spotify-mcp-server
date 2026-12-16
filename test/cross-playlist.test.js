@@ -115,8 +115,37 @@ test('checkPlaylists keeps what other requests saved while it was fetching', asy
   });
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {
     other: saved(['a']),
-    me: saved(['b', 'spotify:track:new']),
+    me: saved(['b', 'spotify:track:new', 'artist | new']),
   });
+});
+
+test('checkPlaylists does not offer another copy of a song it already showed', async (t) => {
+  tempState(t);
+  mockConfig(t);
+  const round = [
+    me,
+    page('me/playlists', [{ id: 'P', name: 'Shared' }]),
+    page('playlists/P/items', [
+      row('single', 'friend', 'Song'),
+      row('album', 'friend', 'Song'),
+    ]),
+  ];
+  mockHttp(t, [...round, ...round]);
+  const client = await connect(t);
+
+  const first = await client.callTool({
+    name: 'checkPlaylists',
+    arguments: { playlists: ['Shared'] },
+  });
+  assert.equal(
+    resultText(first),
+    '1 track new\n\nShared:\n1. "Song" by Artist (1:01) - ID: single',
+  );
+  const second = await client.callTool({
+    name: 'checkPlaylists',
+    arguments: {},
+  });
+  assert.equal(resultText(second), 'Nothing new in Shared.');
 });
 
 test('saveTracks puts tracks into the library', async (t) => {

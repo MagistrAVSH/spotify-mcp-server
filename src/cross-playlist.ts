@@ -143,7 +143,7 @@ const checkPlaylists = defineTool({
       // Re-read: another request may have saved while this one was fetching.
       const state = loadState();
       const seen = new Set(state[me]?.seen);
-      for (const track of fresh) seen.add(track.uri);
+      for (const track of fresh) seen.add(track.uri).add(songKey(track));
       state[me] = {
         playlists: playlists.map((p) => p.id),
         exclude,

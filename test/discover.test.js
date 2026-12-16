@@ -213,3 +213,10 @@ test('getPersonalPicks is optional and remembers the username', async (t) => {
   assert.equal(await call({ listenBrainzUser: 'max' }), expected);
   assert.equal(await call({}), expected);
 });
+
+test('chorusStart gives up on absurdly long lyrics', () => {
+  const lines = Array.from({ length: 501 }, (_, i) => [i * 30, 'a']);
+  assert.equal(chorusStart(lrc(lines)), undefined);
+  assert.equal(chorusStart(lrc(lines.slice(0, 500))), 30000);
+  assert.equal(chorusStart('x'.repeat(50_001)), undefined);
+});

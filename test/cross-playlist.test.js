@@ -187,7 +187,7 @@ test('addTracksToPlaylist inserts after the current track and skips known songs'
     liked([{ track: row('liked-album', 'me', 'Liked').item }]),
     played(),
     track('rejected'),
-    track('liked-single', 'Liked'),
+    track('likedSingle', 'Liked'),
     track('new'),
     {
       url: 'me/player',
@@ -209,7 +209,7 @@ test('addTracksToPlaylist inserts after the current track and skips known songs'
     name: 'addTracksToPlaylist',
     arguments: {
       playlistId: 'Q',
-      trackIds: ['rejected', 'liked-single', 'new'],
+      trackIds: ['rejected', 'likedSingle', 'new'],
       next: true,
       skipKnown: true,
     },
@@ -257,5 +257,24 @@ test('addToQueue with skipKnown queues nothing when every track is known', async
   assert.equal(
     resultText(result),
     'Nothing queued. Skipped as already known: "a" by Artist.',
+  );
+});
+
+test('skipKnown refuses IDs that would change the API path', async (t) => {
+  tempState(t);
+  mockConfig(t);
+  mockHttp(t, [me, liked([]), played()]);
+  const client = await connect(t);
+  const result = await client.callTool({
+    name: 'addTracksToPlaylist',
+    arguments: {
+      playlistId: 'Q',
+      trackIds: ['spotify:track:../me'],
+      skipKnown: true,
+    },
+  });
+  assert.match(
+    result.content[0].text,
+    /not a Spotify track or episode: spotify:track:\.\.\/me/,
   );
 });

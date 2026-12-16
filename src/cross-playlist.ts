@@ -114,14 +114,20 @@ export async function splitKnown(picks: Array<string | Track>) {
   const tracks: Track[] = [];
   const known: string[] = [];
   for (const pick of picks) {
-    if (typeof pick === 'string' && !pick.startsWith('spotify:track:')) {
-      fresh.push(pick);
-      continue;
+    let track: Track;
+    if (typeof pick === 'string') {
+      // The ID goes into an API path, so accept nothing but a plain ID.
+      const [, type, id] =
+        /^spotify:(track|episode):([A-Za-z0-9]+)$/.exec(pick) ?? [];
+      if (!id) throw new Error(`not a Spotify track or episode: ${pick}`);
+      if (type === 'episode') {
+        fresh.push(pick);
+        continue;
+      }
+      track = await spotifyFetch<Track>(`tracks/${id}`);
+    } else {
+      track = pick;
     }
-    const track =
-      typeof pick === 'string'
-        ? await spotifyFetch<Track>(`tracks/${pick.split(':')[2]}`)
-        : pick;
     if (skip.has(songKey(track))) {
       known.push(`"${track.name}" by ${track.artists?.[0]?.name ?? 'Unknown'}`);
       continue;

@@ -249,7 +249,9 @@ const getPersonalPicks = defineTool({
       const newest =
         playlists.find((p) => /exploration/i.test(p.playlist.title)) ??
         playlists[0];
-      const id = newest?.playlist.identifier.split('/').filter(Boolean).pop();
+      const id = /\/playlist\/([\w-]+)/.exec(
+        newest?.playlist.identifier ?? '',
+      )?.[1];
       if (!id) {
         return answer(
           `ListenBrainz has no picks for ${user} yet; it needs a few weeks of listening history.`,

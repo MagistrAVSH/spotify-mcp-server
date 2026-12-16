@@ -6,6 +6,9 @@ import { formatDuration, spotifyFetch } from './utils.js';
 
 const INTRO_MS = 15_000;
 const HOOK_GAP_MS = 20_000;
+// Lyrics are written by strangers and the search is quadratic; real songs stay far below this.
+const MAX_LYRICS_LENGTH = 50_000;
+const MAX_LINES = 500;
 
 type Playing = {
   name: string;
@@ -18,6 +21,7 @@ type Playing = {
  * repeated block. Returns its first start after the intro, in ms. Closer repeats are a looped hook.
  */
 export function chorusStart(lrc: string): number | undefined {
+  if (lrc.length > MAX_LYRICS_LENGTH) return undefined;
   const lines = [...lrc.matchAll(/^\[(\d+):(\d+(?:\.\d+)?)\](.*)$/gm)]
     .map(([, m, s, text]) => ({
       ms: Math.round((Number(m) * 60 + Number(s)) * 1000),
@@ -27,6 +31,11 @@ export function chorusStart(lrc: string): number | undefined {
         .trim(),
     }))
     .filter((line) => line.text);
+  if (lines.length > MAX_LINES) return undefined;
+  const samePair = (i: number, j: number) =>
+    j + 1 < lines.length &&
+    lines[i].text === lines[j].text &&
+    lines[i + 1].text === lines[j + 1].text;
   const run = (i: number, j: number) => {
     let n = 0;
     while (j + n < lines.length && lines[i + n].text === lines[j + n].text) n++;
@@ -37,7 +46,7 @@ export function chorusStart(lrc: string): number | undefined {
     const at = [i];
     for (let j = i + 1; j < lines.length; j++) {
       const gap = lines[j].ms - lines[at[at.length - 1]].ms;
-      if (gap >= HOOK_GAP_MS && run(i, j) >= 2) at.push(j);
+      if (gap >= HOOK_GAP_MS && samePair(i, j)) at.push(j);
     }
     const length = at.length > 1 ? run(i, at[1]) : 0;
     if (

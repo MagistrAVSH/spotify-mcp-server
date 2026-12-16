@@ -21,11 +21,7 @@ type PlaylistItem = {
   item: Track | null;
 };
 type Playlist = { id: string; name: string };
-type UserState = {
-  playlist?: string;
-  exclude?: string[];
-  seen: Record<string, string[]>;
-};
+type UserState = { playlists: string[]; exclude: string[]; seen: string[] };
 
 const stateFile = () =>
   process.env.SPOTIFY_CROSS_PLAYLISTS_FILE ??
@@ -79,17 +75,20 @@ const failure = (action: string, error: unknown) => ({
   isError: true,
 });
 
-const checkPlaylist = defineTool({
-  name: 'checkPlaylist',
+const checkPlaylists = defineTool({
+  name: 'checkPlaylists',
   description:
-    'Show what other people added to a shared playlist since the last check, then offer to queue it. ' +
-    'Takes the playlist by name. Tracks in the "exclude" playlists (rejected or already known ones) are left out. ' +
-    'The names are remembered, so later calls need no arguments. Every track is shown once.',
+    'Show what other people added to shared playlists since the last check, then offer to queue it. ' +
+    'Takes any number of playlists by name, for example one per friend. ' +
+    'Tracks in the "exclude" playlists (rejected or already known ones) are left out. ' +
+    'Both lists are remembered, so later calls need no arguments; passing a list replaces the remembered one. ' +
+    'Every track is shown once.',
   schema: {
-    playlist: z
-      .string()
+    playlists: z
+      .array(z.string())
+      .min(1)
       .optional()
-      .describe('Name or ID of the shared playlist (default: last used)'),
+      .describe('Names or IDs of the shared playlists (default: last used)'),
     exclude: z
       .array(z.string())
       .optional()
@@ -101,22 +100,19 @@ const checkPlaylist = defineTool({
     try {
       const { id: me } = await spotifyFetch<{ id: string }>('me');
       const state = loadState();
-      const mine = state[me] ?? { seen: {} };
-      const wanted = args.playlist ?? mine.playlist;
-      if (!wanted) throw new Error('Pass the playlist name the first time.');
+      const mine = state[me] ?? { playlists: [], exclude: [], seen: [] };
+      const wanted = args.playlists ?? mine.playlists;
+      if (wanted.length === 0) {
+        throw new Error('Pass the playlist names the first time.');
+      }
 
       const library = await fetchAll<Playlist>('me/playlists');
-      const playlist = findPlaylist(library, wanted);
-      const exclude = (args.exclude ?? mine.exclude ?? []).map(
+      const playlists = wanted.map((name) => findPlaylist(library, name));
+      const exclude = (args.exclude ?? mine.exclude).map(
         (name) => findPlaylist(library, name).id,
       );
 
-      const items = await fetchAll<PlaylistItem>(
-        `playlists/${playlist.id}/items`,
-      );
-
-      const seen = mine.seen[playlist.id] ?? [];
-      const skip = new Set(seen);
+      const skip = new Set(mine.seen);
       for (const id of exclude) {
         for (const { item } of await fetchAll<PlaylistItem>(
           `playlists/${id}/items`,
@@ -124,37 +120,41 @@ const checkPlaylist = defineTool({
           if (item) skip.add(item.uri).add(songKey(item));
         }
       }
+
       const fresh: Track[] = [];
-      for (const { item, added_by, is_local } of items) {
-        if (!item || is_local || added_by?.id === me) continue;
-        if (skip.has(item.uri) || skip.has(songKey(item))) continue;
-        skip.add(item.uri);
-        fresh.push(item);
+      const sections: string[] = [];
+      for (const playlist of playlists) {
+        const lines: string[] = [];
+        for (const { item, added_by, is_local } of await fetchAll<PlaylistItem>(
+          `playlists/${playlist.id}/items`,
+        )) {
+          if (!item || is_local || added_by?.id === me) continue;
+          if (skip.has(item.uri) || skip.has(songKey(item))) continue;
+          skip.add(item.uri).add(songKey(item));
+          fresh.push(item);
+          lines.push(
+            `${fresh.length}. "${item.name}" by ${item.artists?.map((a) => a.name).join(', ') ?? 'Unknown'} (${formatDuration(item.duration_ms)}) - ID: ${item.id}`,
+          );
+        }
+        if (lines.length > 0) {
+          sections.push(`${playlist.name}:\n${lines.join('\n')}`);
+        }
       }
 
       state[me] = {
-        playlist: playlist.id,
+        playlists: playlists.map((p) => p.id),
         exclude,
-        seen: {
-          ...mine.seen,
-          [playlist.id]: [...seen, ...fresh.map((track) => track.uri)],
-        },
+        seen: [...mine.seen, ...fresh.map((track) => track.uri)],
       };
       writeFileAtomic(stateFile(), JSON.stringify(state, null, 2));
 
-      const list = fresh
-        .map(
-          (track, i) =>
-            `${i + 1}. "${track.name}" by ${track.artists?.map((a) => a.name).join(', ') ?? 'Unknown'} (${formatDuration(track.duration_ms)}) - ID: ${track.id}`,
-        )
-        .join('\n');
       const text =
         fresh.length === 0
-          ? `Nothing new in "${playlist.name}".`
-          : `${plural(fresh.length)} new in "${playlist.name}":\n\n${list}`;
+          ? `Nothing new in ${playlists.map((p) => p.name).join(', ')}.`
+          : `${plural(fresh.length)} new\n\n${sections.join('\n\n')}`;
       return { content: [{ type: 'text', text }] };
     } catch (error) {
-      return failure('checking the playlist', error);
+      return failure('checking the playlists', error);
     }
   },
 });
@@ -188,4 +188,4 @@ const saveTracks = defineTool({
   },
 });
 
-export const crossPlaylistTools = [checkPlaylist, saveTracks];
+export const crossPlaylistTools = [checkPlaylists, saveTracks];

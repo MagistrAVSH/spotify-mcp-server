@@ -41,7 +41,7 @@ export const toolNames = [
   'removeTracksFromPlaylist',
   'reorderPlaylistItems',
   'unfollowPlaylist',
-  'checkPlaylist',
+  'checkPlaylists',
   'saveTracks',
 ].sort();
 

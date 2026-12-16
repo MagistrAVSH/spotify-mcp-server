@@ -30,40 +30,47 @@ function tempState(t) {
   });
 }
 
-test('checkPlaylist shows only new tracks from others, minus rejected ones, and remembers the names', async (t) => {
+test('checkPlaylists lists new tracks from every friend, minus rejected ones, and remembers the lists', async (t) => {
   tempState(t);
   mockConfig(t);
-  const library = page('me/playlists', [
-    { id: 'P', name: 'Shared' },
-    { id: 'X', name: 'Trash' },
-  ]);
-  const shared = page('playlists/P/items', [
-    row('mine', 'me'),
-    row('good', 'friend'),
-    row('bad-album', 'friend', 'Bad'),
-    { ...row('file', 'friend'), is_local: true },
-    { added_by: { id: 'friend' }, item: null },
-  ]);
-  const trash = page('playlists/X/items', [row('bad-single', 'me', 'Bad')]);
-  mockHttp(t, [me, library, shared, trash, me, library, shared, trash]);
+  const round = [
+    me,
+    page('me/playlists', [
+      { id: 'P', name: 'From Dark' },
+      { id: 'K', name: 'From Kolya' },
+      { id: 'X', name: 'Trash' },
+    ]),
+    page('playlists/X/items', [row('bad-single', 'me', 'Bad')]),
+    page('playlists/P/items', [
+      row('mine', 'me'),
+      row('good', 'dark'),
+      row('bad-album', 'dark', 'Bad'),
+      { ...row('file', 'dark'), is_local: true },
+      { added_by: { id: 'dark' }, item: null },
+    ]),
+    page('playlists/K/items', [row('good', 'kolya'), row('other', 'kolya')]),
+  ];
+  mockHttp(t, [...round, ...round]);
   const client = await connect(t);
 
   const first = await client.callTool({
-    name: 'checkPlaylist',
-    arguments: { playlist: 'shared', exclude: ['TRASH'] },
+    name: 'checkPlaylists',
+    arguments: { playlists: ['from dark', 'From Kolya'], exclude: ['TRASH'] },
   });
   assert.equal(
     resultText(first),
-    '1 track new in "Shared":\n\n1. "good" by Artist (1:01) - ID: good',
+    '2 tracks new\n\n' +
+      'From Dark:\n1. "good" by Artist (1:01) - ID: good\n\n' +
+      'From Kolya:\n2. "other" by Artist (1:01) - ID: other',
   );
   const second = await client.callTool({
-    name: 'checkPlaylist',
+    name: 'checkPlaylists',
     arguments: {},
   });
-  assert.equal(resultText(second), 'Nothing new in "Shared".');
+  assert.equal(resultText(second), 'Nothing new in From Dark, From Kolya.');
 });
 
-test('checkPlaylist asks for an ID when several playlists share the name', async (t) => {
+test('checkPlaylists asks for an ID when several playlists share the name', async (t) => {
   tempState(t);
   mockConfig(t);
   mockHttp(t, [
@@ -75,8 +82,8 @@ test('checkPlaylist asks for an ID when several playlists share the name', async
   ]);
   const client = await connect(t);
   const result = await client.callTool({
-    name: 'checkPlaylist',
-    arguments: { playlist: 'Same' },
+    name: 'checkPlaylists',
+    arguments: { playlists: ['Same'] },
   });
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /Pass an ID instead: A, B/);

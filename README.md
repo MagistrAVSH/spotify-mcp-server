@@ -135,6 +135,14 @@ Built by Marcel Marais · [Differentiated](https://differentiated.io) · [Linked
     - **Example**: `getFollowedArtists({ limit: 50 })`
 
 
+12. **findTracks**
+
+   - **Description**: Find the Spotify IDs of several songs given by artist and title. Matches the artist exactly and leaves out live, remix and karaoke versions unless the title asks for one
+   - **Parameters**:
+     - `songs` (array): Up to 50 `{ artist, title }` objects
+   - **Returns**: A numbered list with IDs, and the songs that were not found
+   - **Example**: `findTracks({ songs: [{ artist: "Exit Eden", title: "Run!" }] })`
+
 ### Play / Create Operations
 
 1. **playMusic**
@@ -198,7 +206,9 @@ Built by Marcel Marais · [Differentiated](https://differentiated.io) · [Linked
      - `playlistId` (string): ID of the playlist
      - `trackUris` (array): Array of track URIs or IDs to add
      - `position` (number, optional): Position to insert tracks
-   - **Returns**: Success status and snapshot ID
+     - `next` (boolean, optional): Insert right after the track that is playing. The playlist has to be the one playing. Unlike editing the queue, this never interrupts playback, so a private playlist makes a good queue
+     - `skipKnown` (boolean, optional): Leave out songs the user already knows, see [How to keep the music going](#how-to-keep-the-music-going). Meant for tracks the assistant picks itself (default: false)
+   - **Returns**: Success status and the tracks that were skipped
    - **Example**: `addTracksToPlaylist({ playlistId: "3cEYpjA9oz9GiPac4AsH4n", trackUris: ["spotify:track:4iV5W9uYEdYUVa79Axb7Rh"] })`
 
 8. **addToQueue**
@@ -212,6 +222,7 @@ Built by Marcel Marais · [Differentiated](https://differentiated.io) · [Linked
      - `offset` (number, optional): Album/playlist only: index of the first track to queue (default: 0)
      - `limit` (number, optional): Album/playlist only: maximum number of tracks to queue (default and max: 100)
      - `deviceId` (string, optional): ID of the device to queue on
+     - `skipKnown` (boolean, optional): Leave out songs the user already knows, see [How to keep the music going](#how-to-keep-the-music-going). Meant for tracks the assistant picks itself (default: false)
    - **Returns**: How many items were queued, any removed or local tracks that were skipped, and the offset to continue from if the album or playlist has more. If Spotify fails partway through, it reports how many were queued and which item it stopped at
    - **Example**: `addToQueue({ trackIds: ["6rqhFgbbKwnb9MLmUQDhG6", "4iV5W9uYEdYUVa79Axb7Rh"] })`
    - **Alternative**: `addToQueue({ uri: "spotify:playlist:3cEYpjA9oz9GiPac4AsH4n", limit: 20 })`
@@ -249,6 +260,15 @@ Built by Marcel Marais · [Differentiated](https://differentiated.io) · [Linked
    - **Returns**: Success status showing the volume change (e.g., "Volume increased from 50% to 60%")
    - **Example**: `adjustVolume({ adjustment: 10 })` (increase by 10%)
    - **Example**: `adjustVolume({ adjustment: -20 })` (decrease by 20%)
+
+13. **seekPlayback**
+
+   - **Description**: Jump within the current track: to a position, by an offset, or to the chorus, which is found from timed lyrics ([LRCLIB](https://lrclib.net))
+   - **Parameters** (exactly one):
+     - `position` (number): Seconds from the start; 0 restarts the track
+     - `offset` (number): Seconds to jump from here, negative to go back
+     - `chorus` (true): Jump to the first chorus. Without timed lyrics it is a guess
+   - **Example**: `seekPlayback({ chorus: true })`
 
 #### How queue editing works
 
@@ -343,6 +363,33 @@ The current track restarts for a moment while this runs, and every skip takes a 
      - `snapshotId` (string, optional): The playlist snapshot ID to target a specific version
    - **Returns**: Success confirmation with the move details
    - **Example**: `reorderPlaylistItems({ playlistId: "3cEYpjA9oz9GiPac4AsH4n", rangeStart: 2, insertBefore: 0 })`
+
+### Discovery
+
+Spotify closed its recommendations to new apps, so these use [ListenBrainz](https://listenbrainz.org) and MusicBrainz open data. When those do not answer, the tools say so right away and the assistant can suggest songs itself.
+
+1. **getSimilarTracks**
+
+   - **Description**: Songs that listeners play together with the given ones. Needs no account or key. Knows popular songs well, rare and non-English ones hardly at all
+   - **Parameters**:
+     - `songs` (array): Up to 15 `{ artist, title }` objects
+     - `limit` (number, optional): Similar songs per given song (1-25, default: 8)
+   - **Returns**: Similar songs for each given one, at most 2 per artist
+   - **Example**: `getSimilarTracks({ songs: [{ artist: "Battle Beast", title: "Eden" }] })`
+
+2. **getPersonalPicks**
+
+   - **Description**: Songs ListenBrainz picked for you from your listening history. Optional: create a ListenBrainz profile, connect Spotify to it and listen for a few weeks. Your history there is public. Only the username is used, never a token
+   - **Parameters**:
+     - `listenBrainzUser` (string, optional): ListenBrainz username (default: the one used last time)
+   - **Example**: `getPersonalPicks({ listenBrainzUser: "rob" })`
+
+#### How to keep the music going
+
+1. Create a private playlist to serve as your queue and play it.
+2. Ask for songs like the ones you love. The assistant finds them with `getSimilarTracks` and `findTracks`, then adds them with `addTracksToPlaylist({ playlistId, trackIds, skipKnown: true })`; with `next: true` they play right after the current song.
+
+`skipKnown` leaves out songs in Liked Songs, in the playlists excluded in `checkPlaylists`, among the last 50 played, and those suggested this way before.
 
 ### Shared Playlists
 

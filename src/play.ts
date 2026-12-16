@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  fetchAll,
+  rememberSuggested,
+  splitKnown,
+  type Track,
+} from './cross-playlist.js';
 import { defineTool, spotifyId } from './tool.js';
 import type { SpotifyHandlerExtra } from './types.js';
 import { handleSpotifyRequest, spotifyFetch } from './utils.js';
@@ -289,6 +295,27 @@ const createPlaylist = defineTool({
   },
 });
 
+const SKIP_KNOWN =
+  'Leave out songs the user already knows, in any version: in Liked Songs, in the playlists excluded in ' +
+  'checkPlaylists (such as rejected ones), among the last 50 played, or suggested this way before. Set it to true whenever you pick the tracks yourself; ' +
+  'leave it out when the user named them. Default: false';
+
+async function positionAfterCurrent(playlistId: string): Promise<number> {
+  const playback = await spotifyFetch<
+    | { context: { uri: string } | null; item: { uri: string } | null }
+    | undefined
+  >('me/player');
+  if (playback?.context?.uri !== `spotify:playlist:${playlistId}`) {
+    throw new Error('next only works while this playlist is playing');
+  }
+  const rows = await fetchAll<{ item: { uri: string } | null }>(
+    `playlists/${playlistId}/items`,
+  );
+  const at = rows.findIndex(({ item }) => item?.uri === playback.item?.uri);
+  if (at === -1) throw new Error('the current track is not in this playlist');
+  return at + 1;
+}
+
 const addTracksToPlaylist = defineTool({
   name: 'addTracksToPlaylist',
   description:
@@ -308,9 +335,17 @@ const addTracksToPlaylist = defineTool({
       .nonnegative()
       .optional()
       .describe('Position to insert the items (0-based index)'),
+    next: z
+      .boolean()
+      .optional()
+      .describe(
+        'Insert right after the track that is playing, so the items play next. ' +
+          'The playlist has to be the one playing; playback is not interrupted. Overrides position.',
+      ),
+    skipKnown: z.boolean().optional().describe(SKIP_KNOWN),
   },
   handler: async (args, _extra: SpotifyHandlerExtra) => {
-    const { playlistId, trackIds, position } = args;
+    const { playlistId, trackIds } = args;
 
     if (trackIds.length === 0) {
       return {
@@ -319,9 +354,20 @@ const addTracksToPlaylist = defineTool({
     }
 
     try {
-      const uris = trackIds.map((id) =>
+      let uris = trackIds.map((id) =>
         id.startsWith('spotify:') ? id : `spotify:track:${id}`,
       );
+      let note = '';
+      let suggested: Track[] = [];
+      if (args.skipKnown) {
+        ({ fresh: uris, tracks: suggested, note } = await splitKnown(uris));
+        if (uris.length === 0) {
+          return { content: [{ type: 'text', text: `Nothing added.${note}` }] };
+        }
+      }
+      const position = args.next
+        ? await positionAfterCurrent(playlistId)
+        : args.position;
 
       // Hit /items directly: see spotifyFetch JSDoc for context.
       await spotifyFetch(`playlists/${playlistId}/items`, {
@@ -331,14 +377,15 @@ const addTracksToPlaylist = defineTool({
           ...(position !== undefined ? { position } : {}),
         },
       });
+      if (suggested.length > 0) await rememberSuggested(suggested);
 
       return {
         content: [
           {
             type: 'text',
-            text: `Successfully added ${trackIds.length} item${
-              trackIds.length === 1 ? '' : 's'
-            } to playlist (ID: ${playlistId})`,
+            text: `Successfully added ${uris.length} item${
+              uris.length === 1 ? '' : 's'
+            } to playlist (ID: ${playlistId})${args.next ? ', next up' : ''}${note && `.${note}`}`,
           },
         ],
       };
@@ -502,6 +549,7 @@ const addToQueue = defineTool({
       .string()
       .optional()
       .describe('The Spotify device ID to add the items to'),
+    skipKnown: z.boolean().optional().describe(SKIP_KNOWN),
   },
   handler: async (args, _extra: SpotifyHandlerExtra) => {
     const { trackIds, uri, deviceId, offset = 0 } = args;
@@ -536,6 +584,7 @@ const addToQueue = defineTool({
 
     let uris: string[];
     let note = '';
+    let suggested: Track[] = [];
     try {
       if (trackIds) {
         uris = trackIds.map((item) =>
@@ -559,9 +608,20 @@ const addToQueue = defineTool({
       } else {
         uris = [`spotify:${type}:${id}`];
       }
+      if (args.skipKnown) {
+        const split = await splitKnown(uris);
+        uris = split.fresh;
+        suggested = split.tracks;
+        note += split.note;
+        if (uris.length === 0) {
+          return {
+            content: [{ type: 'text', text: `Nothing queued.${note}` }],
+          };
+        }
+      }
     } catch (error) {
       return fail(
-        `Error reading ${type}: ${error instanceof Error ? error.message : String(error)}`,
+        `Error reading ${type ?? 'tracks'}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
 
@@ -575,6 +635,7 @@ const addToQueue = defineTool({
         });
         queued++;
       }
+      if (suggested.length > 0) await rememberSuggested(suggested);
     } catch (error) {
       return fail(
         `Queued ${queued} of ${uris.length} items before Spotify returned an error: ${

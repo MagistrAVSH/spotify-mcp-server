@@ -8,7 +8,7 @@ import { formatDuration, spotifyFetch, writeFileAtomic } from './utils.js';
 
 const PAGE_SIZE = 50;
 
-type Track = {
+export type Track = {
   id: string;
   uri: string;
   name: string;
@@ -21,7 +21,13 @@ type PlaylistItem = {
   item: Track | null;
 };
 type Playlist = { id: string; name: string };
-type UserState = { playlists: string[]; exclude: string[]; seen: string[] };
+type UserState = {
+  playlists: string[];
+  exclude: string[];
+  seen: string[];
+  suggested?: string[];
+  listenBrainzUser?: string;
+};
 
 const stateFile = () =>
   process.env.SPOTIFY_CROSS_PLAYLISTS_FILE ??
@@ -30,12 +36,12 @@ const stateFile = () =>
     '../cross-playlists.json',
   );
 
-function loadState(): Record<string, UserState> {
+export function loadState(): Record<string, UserState> {
   const file = stateFile();
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
 }
 
-async function fetchAll<T>(endpoint: string): Promise<T[]> {
+export async function fetchAll<T>(endpoint: string): Promise<T[]> {
   const all: T[] = [];
   for (;;) {
     const page = await spotifyFetch<{ items: T[]; total: number }>(endpoint, {
@@ -62,6 +68,72 @@ function findPlaylist(library: Playlist[], wanted: string): Playlist {
 // The same song often has several IDs (single, album, deluxe edition).
 const songKey = (track: Track) =>
   `${track.artists?.[0]?.name ?? ''} | ${track.name}`.toLowerCase();
+
+const emptyState: UserState = { playlists: [], exclude: [], seen: [] };
+
+export function saveState(me: string, changes: Partial<UserState>) {
+  const state = loadState();
+  state[me] = { ...emptyState, ...state[me], ...changes };
+  writeFileAtomic(stateFile(), JSON.stringify(state, null, 2));
+}
+
+/** Songs suggested once are not suggested again. */
+export async function rememberSuggested(tracks: Track[]) {
+  const { id: me } = await spotifyFetch<{ id: string }>('me');
+  const before = loadState()[me]?.suggested ?? [];
+  saveState(me, {
+    suggested: [...new Set([...before, ...tracks.map(songKey)])],
+  });
+}
+
+/**
+ * Splits picks into new ones and ones the user already knows: in Liked Songs, in a playlist that
+ * checkPlaylists was told to exclude, among the last 50 played, or suggested before.
+ * Episodes always count as new.
+ */
+export async function splitKnown(picks: Array<string | Track>) {
+  const { id: me } = await spotifyFetch<{ id: string }>('me');
+  const mine = loadState()[me] ?? emptyState;
+  const skip = new Set(mine.suggested);
+  for (const id of mine.exclude) {
+    const rows = await fetchAll<PlaylistItem>(`playlists/${id}/items`);
+    for (const { item } of rows) if (item) skip.add(songKey(item));
+  }
+  const liked = await fetchAll<{ track?: Track; item?: Track }>('me/tracks');
+  for (const row of liked) {
+    const track = row.track ?? row.item;
+    if (track) skip.add(songKey(track));
+  }
+  const played = await spotifyFetch<{ items: Array<{ track: Track }> }>(
+    'me/player/recently-played',
+    { query: { limit: 50 } },
+  );
+  for (const { track } of played.items) skip.add(songKey(track));
+
+  const fresh: string[] = [];
+  const tracks: Track[] = [];
+  const known: string[] = [];
+  for (const pick of picks) {
+    if (typeof pick === 'string' && !pick.startsWith('spotify:track:')) {
+      fresh.push(pick);
+      continue;
+    }
+    const track =
+      typeof pick === 'string'
+        ? await spotifyFetch<Track>(`tracks/${pick.split(':')[2]}`)
+        : pick;
+    if (skip.has(songKey(track))) {
+      known.push(`"${track.name}" by ${track.artists?.[0]?.name ?? 'Unknown'}`);
+      continue;
+    }
+    skip.add(songKey(track));
+    fresh.push(track.uri);
+    tracks.push(track);
+  }
+  const note =
+    known.length > 0 ? ` Skipped as already known: ${known.join(', ')}.` : '';
+  return { fresh, tracks, note };
+}
 
 const plural = (n: number) => `${n} track${n === 1 ? '' : 's'}`;
 
@@ -99,7 +171,7 @@ const checkPlaylists = defineTool({
   handler: async (args, _extra: SpotifyHandlerExtra) => {
     try {
       const { id: me } = await spotifyFetch<{ id: string }>('me');
-      const mine = loadState()[me] ?? { playlists: [], exclude: [], seen: [] };
+      const mine = loadState()[me] ?? emptyState;
       const wanted = args.playlists ?? mine.playlists;
       if (wanted.length === 0) {
         throw new Error('Pass the playlist names the first time.');
@@ -145,6 +217,7 @@ const checkPlaylists = defineTool({
       const seen = new Set(state[me]?.seen);
       for (const track of fresh) seen.add(track.uri).add(songKey(track));
       state[me] = {
+        ...state[me],
         playlists: playlists.map((p) => p.id),
         exclude,
         seen: [...seen],

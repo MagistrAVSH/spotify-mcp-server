@@ -88,7 +88,9 @@ export function mockHttp(t, expected) {
     assert.equal(request.method, step.method ?? 'GET');
     assert.equal(
       request.headers.get('authorization'),
-      step.authorization ?? 'Bearer test-access',
+      step.authorization === undefined
+        ? 'Bearer test-access'
+        : step.authorization,
     );
     if (step.body !== undefined) assert.deepEqual(JSON.parse(body), step.body);
     if (step.form)

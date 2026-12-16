@@ -163,3 +163,99 @@ test('saveTracks puts tracks into the library', async (t) => {
   });
   assert.equal(resultText(result), 'Saved 2 tracks to your Liked Songs');
 });
+
+const liked = (rows) => page('me/tracks', rows);
+const played = (...tracks) => ({
+  url: 'me/player/recently-played?limit=50',
+  response: { items: tracks.map((track) => ({ track })) },
+});
+const track = (id, name = id) => ({
+  url: `tracks/${id}`,
+  response: row(id, 'me', name).item,
+});
+
+test('addTracksToPlaylist inserts after the current track and skips known songs', async (t) => {
+  tempState(t);
+  fs.writeFileSync(
+    process.env.SPOTIFY_CROSS_PLAYLISTS_FILE,
+    JSON.stringify({ me: { playlists: [], exclude: ['X'], seen: [] } }),
+  );
+  mockConfig(t);
+  mockHttp(t, [
+    me,
+    page('playlists/X/items', [row('rejected', 'me')]),
+    liked([{ track: row('liked-album', 'me', 'Liked').item }]),
+    played(),
+    track('rejected'),
+    track('liked-single', 'Liked'),
+    track('new'),
+    {
+      url: 'me/player',
+      response: {
+        context: { uri: 'spotify:playlist:Q' },
+        item: { uri: 'spotify:track:b' },
+      },
+    },
+    page('playlists/Q/items', [row('a'), row('b'), row('c')]),
+    {
+      url: 'playlists/Q/items',
+      method: 'POST',
+      body: { uris: ['spotify:track:new'], position: 2 },
+    },
+    me,
+  ]);
+  const client = await connect(t);
+  const result = await client.callTool({
+    name: 'addTracksToPlaylist',
+    arguments: {
+      playlistId: 'Q',
+      trackIds: ['rejected', 'liked-single', 'new'],
+      next: true,
+      skipKnown: true,
+    },
+  });
+  assert.equal(
+    resultText(result),
+    'Successfully added 1 item to playlist (ID: Q), next up. ' +
+      'Skipped as already known: "rejected" by Artist, "Liked" by Artist.',
+  );
+  const state = JSON.parse(
+    fs.readFileSync(process.env.SPOTIFY_CROSS_PLAYLISTS_FILE, 'utf8'),
+  );
+  assert.deepEqual(state.me.suggested, ['artist | new']);
+  assert.deepEqual(state.me.exclude, ['X']);
+});
+
+test('addTracksToPlaylist with next changes nothing when another playlist is playing', async (t) => {
+  mockConfig(t);
+  mockHttp(t, [
+    {
+      url: 'me/player',
+      response: { context: null, item: { uri: 'spotify:track:b' } },
+    },
+  ]);
+  const client = await connect(t);
+  const result = await client.callTool({
+    name: 'addTracksToPlaylist',
+    arguments: { playlistId: 'Q', trackIds: ['new'], next: true },
+  });
+  assert.match(
+    result.content[0].text,
+    /next only works while this playlist is playing/,
+  );
+});
+
+test('addToQueue with skipKnown queues nothing when every track is known', async (t) => {
+  tempState(t);
+  mockConfig(t);
+  mockHttp(t, [me, liked([]), played(row('a', 'me').item), track('a')]);
+  const client = await connect(t);
+  const result = await client.callTool({
+    name: 'addToQueue',
+    arguments: { trackIds: ['a'], skipKnown: true },
+  });
+  assert.equal(
+    resultText(result),
+    'Nothing queued. Skipped as already known: "a" by Artist.',
+  );
+});

@@ -43,6 +43,10 @@ export const toolNames = [
   'unfollowPlaylist',
   'checkPlaylists',
   'saveTracks',
+  'findTracks',
+  'getSimilarTracks',
+  'getPersonalPicks',
+  'seekPlayback',
 ].sort();
 
 for (const mode of ['legacy', { pin: '2026-07-28' }]) {

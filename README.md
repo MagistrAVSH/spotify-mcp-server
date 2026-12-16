@@ -34,6 +34,7 @@ Built by Marcel Marais · [Differentiated](https://differentiated.io) · [Linked
 - _"Create a Taylor Swift / Slipknot fusion playlist"_
 - _"Copy all the techno tracks from my workout playlist to my work playlist"_
 - _"Turn the volume down a bit"_
+- _"What's new in the playlists I share with friends? Queue the first two"_
 
 ## Tools
 
@@ -116,7 +117,15 @@ Built by Marcel Marais · [Differentiated](https://differentiated.io) · [Linked
    - **Returns**: Success confirmation message
    - **Example**: `removeUsersSavedTracks({ trackIds: ["4iV5W9uYEdYUVa79Axb7Rh", "1301WleyT98MSxVHPZCA6M"] })`
 
-10. **getFollowedArtists**
+10. **saveTracks**
+
+    - **Description**: Save one or more tracks to the user's "Liked Songs" library (max 40 per request)
+    - **Parameters**:
+      - `trackIds` (array): Array of Spotify track IDs to save (max 40)
+    - **Returns**: Success confirmation message
+    - **Example**: `saveTracks({ trackIds: ["4iV5W9uYEdYUVa79Axb7Rh"] })`
+
+11. **getFollowedArtists**
 
     - **Description**: Get the artists the current user follows
     - **Parameters**:
@@ -334,6 +343,31 @@ The current track restarts for a moment while this runs, and every skip takes a 
      - `snapshotId` (string, optional): The playlist snapshot ID to target a specific version
    - **Returns**: Success confirmation with the move details
    - **Example**: `reorderPlaylistItems({ playlistId: "3cEYpjA9oz9GiPac4AsH4n", rangeStart: 2, insertBefore: 0 })`
+
+### Shared Playlists
+
+1. **checkPlaylists**
+
+   - **Description**: Show what other people added to shared playlists since the last check, so the new tracks can be queued, saved or rejected. Takes any number of playlists, for example one per friend
+   - **Parameters**:
+     - `playlists` (array, optional): Names or IDs of the shared playlists (default: the ones used last time)
+     - `exclude` (array, optional): Names or IDs of playlists whose tracks must not be offered (default: the ones used last time)
+   - **Returns**: New tracks grouped by playlist, numbered throughout, with their IDs
+   - **Example**: `checkPlaylists({ playlists: ["From Anna", "From Ben"], exclude: ["Rejected", "Already known"] })`
+   - **Next time**: `checkPlaylists()`
+
+#### How to swap tracks with friends
+
+1. Create a playlist for each friend and invite them as a collaborator in the Spotify app. They do the same for you.
+2. Create a playlist for rejected tracks and, if you like, one for great tracks you already know.
+3. Ask "What's new from my friends?" and answer in plain words: "queue 1 and 3, reject 2".
+
+To reject a track, the assistant adds it to your rejected playlist with `addTracksToPlaylist` and can take it out of the shared one with `removeTracksFromPlaylist`. Removing it from a shared playlist removes it for everyone.
+
+- Your own additions and local files are never listed, and every track is listed once.
+- Excluded songs are matched by artist and title, because a single and its album version have different IDs. Other songs by the same artist are still offered.
+- Playlists are looked up in your library, so accept the invitation or save the playlist first.
+- The lists and the tracks already shown are kept per Spotify account in `cross-playlists.json` in the project root. Set `SPOTIFY_CROSS_PLAYLISTS_FILE` to keep the file elsewhere.
 
 ## Setup
 

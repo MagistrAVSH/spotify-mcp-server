@@ -99,8 +99,7 @@ const checkPlaylists = defineTool({
   handler: async (args, _extra: SpotifyHandlerExtra) => {
     try {
       const { id: me } = await spotifyFetch<{ id: string }>('me');
-      const state = loadState();
-      const mine = state[me] ?? { playlists: [], exclude: [], seen: [] };
+      const mine = loadState()[me] ?? { playlists: [], exclude: [], seen: [] };
       const wanted = args.playlists ?? mine.playlists;
       if (wanted.length === 0) {
         throw new Error('Pass the playlist names the first time.');
@@ -141,10 +140,14 @@ const checkPlaylists = defineTool({
         }
       }
 
+      // Re-read: another request may have saved while this one was fetching.
+      const state = loadState();
+      const seen = new Set(state[me]?.seen);
+      for (const track of fresh) seen.add(track.uri);
       state[me] = {
         playlists: playlists.map((p) => p.id),
         exclude,
-        seen: [...mine.seen, ...fresh.map((track) => track.uri)],
+        seen: [...seen],
       };
       writeFileAtomic(stateFile(), JSON.stringify(state, null, 2));
 

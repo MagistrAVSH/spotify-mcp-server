@@ -89,6 +89,36 @@ test('checkPlaylists asks for an ID when several playlists share the name', asyn
   assert.match(result.content[0].text, /Pass an ID instead: A, B/);
 });
 
+test('checkPlaylists keeps what other requests saved while it was fetching', async (t) => {
+  tempState(t);
+  mockConfig(t);
+  const file = process.env.SPOTIFY_CROSS_PLAYLISTS_FILE;
+  const saved = (seen) => ({ playlists: ['P'], exclude: [], seen });
+  mockHttp(t, [
+    me,
+    page('me/playlists', [{ id: 'P', name: 'Shared' }]),
+    {
+      url: 'playlists/P/items?limit=50&offset=0',
+      get response() {
+        fs.writeFileSync(
+          file,
+          JSON.stringify({ other: saved(['a']), me: saved(['b']) }),
+        );
+        return { items: [row('new', 'friend')], total: 1 };
+      },
+    },
+  ]);
+  const client = await connect(t);
+  await client.callTool({
+    name: 'checkPlaylists',
+    arguments: { playlists: ['Shared'] },
+  });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {
+    other: saved(['a']),
+    me: saved(['b', 'spotify:track:new']),
+  });
+});
+
 test('saveTracks puts tracks into the library', async (t) => {
   mockConfig(t);
   mockHttp(t, [
